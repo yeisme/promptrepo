@@ -23,7 +23,7 @@ type Adapter interface {
 
 // CompanionReader is optional so third-party Adapter implementations remain
 // source compatible. Built-in adapters implement it for bounded metadata
-// sidecars; callers must not use it to expose prompt bodies.
+// sidecars and solution documentation; callers must not use it to expose prompt bodies.
 type CompanionReader interface {
 	ReadCompanion(context.Context, promptrepo.RepositoryProfile, promptrepo.SnapshotMetadata, string, string) ([]byte, error)
 }

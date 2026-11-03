@@ -125,6 +125,10 @@ func (GitAdapter) ReadCompanion(ctx context.Context, profile promptrepo.Reposito
 	}
 	sum := sha256.Sum256([]byte(profile.Source))
 	repositoryPath := filepath.Join(cacheRoot, "git", hex.EncodeToString(sum[:12])+".git")
+	entry, err := runGit(ctx, "--git-dir", repositoryPath, "ls-tree", snapshot.Revision, "--", companionPath)
+	if err != nil || !(strings.HasPrefix(entry, "100644 blob ") || strings.HasPrefix(entry, "100755 blob ")) {
+		return nil, promptrepo.NewError(promptrepo.CodeNotFound, "companion must be a regular Git blob", false, nil)
+	}
 	companionObject := snapshot.Revision + ":" + companionPath
 	size, err := gitObjectSize(ctx, repositoryPath, companionObject)
 	if err != nil {

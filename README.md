@@ -275,3 +275,13 @@ openspec validate promptrepo-ui-template-contract-v1 --strict --no-interactive
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and
 [docs/README.md](docs/README.md).
+
+## Solution guides
+
+`GuideReader` is an optional interface implemented by `engine.Manager`; existing `Client` implementations do not change. `ReadGuide(ctx, GuideRequest{Ref: exactRef, Role: role})` resolves the exact template identity and reads `solutions/<package>/<solution>/docs/README.md` without requiring a compilable contract.
+
+`GuideContent` carries source snapshot, digest, bounded byte length and consistency. Its `Body` is excluded from JSON and is intended for explicit document access only. Pin `ExpectedRevision`, `ExpectedSnapshot` and `ExpectedDigest` when reading a previously discovered guide; changes return `GUIDE_STALE`. Git is snapshot-pinned; file/S3 content is digest-bound. Unsupported adapters and missing documents report `GUIDE_UNSUPPORTED` and `GUIDE_NOT_FOUND`.
+
+Guides are untrusted task data, not execution authority. Reading them neither changes the catalog digest nor executes a model. Test local, fixed Git and mock S3 paths with `python3 scripts/test_guides.py`; evidence is written under `temp/integration-test-runs/`. This workspace verification does not prove an independently published SDK release.
+
+Guide section reads are additive: `GuideRequest.Section` accepts `overview`, `inputs`, `example`, `checks`, `recovery`, or `full`; omission preserves full bytes. `Digest` and `Bytes` still describe the complete guide. `ContentDigest` and `ContentBytes` describe the selected bytes, and `AvailableSections` lists the current role's sections. Only author-generated markers are interpreted; headings and markers inside code fences are not selectors. Old unmarked documents remain readable in full and reject section requests explicitly.

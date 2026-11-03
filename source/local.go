@@ -108,6 +108,14 @@ func (LocalAdapter) ReadCompanion(_ context.Context, profile promptrepo.Reposito
 	if !safeObjectPath(companionPath) {
 		return nil, promptrepo.NewError(promptrepo.CodeInvalidRequest, "invalid template contract companion path", false, nil)
 	}
+	current := root
+	for _, part := range strings.Split(filepath.ToSlash(companionPath), "/") {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return nil, promptrepo.NewError(promptrepo.CodeNotFound, "companion path must not contain symlinks", false, nil)
+		}
+	}
 	contentPath := filepath.Join(root, filepath.FromSlash(companionPath))
 	info, err := os.Lstat(contentPath)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > maxCompanionBytes {
