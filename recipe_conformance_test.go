@@ -53,14 +53,16 @@ func TestRecipeConformanceUnknownBinding(t *testing.T) {
 func TestRecipeConformanceDuplicateAndInvalidRefs(t *testing.T) {
 	recipe := conformanceRecipe()
 	recipe.Steps[0].Ref = recipe.Steps[1].Ref
-	recipe.Steps[1].Ref = recipe.Steps[0].Ref
 	recipe.Steps[1].Locale = "not a locale"
 	recipe.Steps = append(recipe.Steps, RecipeStepV1{ID: "invalid", Ref: "not-a-ref", Locale: "not a locale"})
 	result := ValidateRecipeConformance(RecipeConformanceRequest{Recipe: recipe})
-	for _, code := range []string{"DUPLICATE_REF", "REF_INVALID", "LOCALE_INVALID"} {
+	for _, code := range []string{"REF_INVALID", "LOCALE_INVALID"} {
 		if !hasFinding(result, code) {
 			t.Fatalf("missing %s in %+v", code, result.Findings)
 		}
+	}
+	if hasFinding(result, "DUPLICATE_REF") {
+		t.Fatal("repeated exact refs must remain compatible")
 	}
 }
 
@@ -110,13 +112,31 @@ func TestDecodeRecipeConformanceRequestStrictAndProviderFree(t *testing.T) {
 func TestRecipeConformanceOutputAndAcceptanceWarnings(t *testing.T) {
 	recipe := conformanceRecipe()
 	recipe.Steps[0].Output = "accepted"
-	recipe.Steps[1].Output = "accepted"
 	result := ValidateRecipeConformance(RecipeConformanceRequest{Recipe: recipe, OutputChecks: true})
 	if !hasFinding(result, "OUTPUT_PROJECTION_UNVERIFIED") || !hasFinding(result, "ACCEPTANCE_NAME_AMBIGUOUS") {
 		t.Fatalf("missing additive warnings: %+v", result.Findings)
 	}
 	if result.Conformant == false {
 		t.Fatalf("warnings must not invalidate result: %+v", result)
+	}
+}
+
+func TestRecipeConformanceRequiredInputWarningAndResolvedIdentity(t *testing.T) {
+	recipe := conformanceRecipe()
+	recipe.Steps[0].Locale = ""
+	recipe.Steps[0].Role = ""
+	recipe.Steps[0].Bindings = nil
+	result := ValidateRecipeConformance(RecipeConformanceRequest{
+		Recipe: recipe,
+		ContractMetadata: map[string]RecipeContractMetadata{
+			"render": {Ref: recipe.Steps[0].Ref, Locale: "en", Inputs: []InputDefinition{{Name: "script", Type: InputTypeString, Required: true}}},
+		},
+	})
+	if hasFinding(result, "CONTRACT_LOCALE_MISMATCH") || hasFinding(result, "LOCALE_MISSING") {
+		t.Fatalf("ref locale should satisfy omitted step locale: %+v", result.Findings)
+	}
+	if !hasFinding(result, "REQUIRED_INPUT_UNBOUND") {
+		t.Fatalf("missing required input warning: %+v", result.Findings)
 	}
 }
 

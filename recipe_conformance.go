@@ -1,7 +1,6 @@
 package promptrepo
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 )
@@ -96,7 +95,6 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 	}
 
 	steps := make(map[string]RecipeStepV1, len(recipe.Steps))
-	refs := make(map[string]string, len(recipe.Steps))
 	for _, step := range recipe.Steps {
 		if !packageID.MatchString(step.ID) {
 			add("STEP_ID_INVALID", "error", step.ID, "", step.Ref, "step id is invalid")
@@ -109,11 +107,6 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 		if err != nil {
 			add("REF_INVALID", "error", step.ID, "", step.Ref, "step ref must be an exact prompt repository ref")
 		} else {
-			if previous, exists := refs[step.Ref]; exists {
-				add("DUPLICATE_REF", "error", step.ID, "", step.Ref, fmt.Sprintf("ref is already used by step %q", previous))
-			} else {
-				refs[step.Ref] = step.ID
-			}
 			if step.Locale != "" && !validLocale(step.Locale) {
 				add("LOCALE_INVALID", "error", step.ID, "", step.Ref, "step locale is invalid")
 			}
@@ -165,17 +158,17 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 		if metadata.Ref != "" && metadata.Ref != step.Ref {
 			add("CONTRACT_REF_MISMATCH", "error", step.ID, "", step.Ref, "available contract ref does not exactly match the recipe ref")
 		}
-		if metadata.Role != "" && metadata.Role != step.Role {
+		if metadata.Role != "" && step.Role != "" && metadata.Role != step.Role {
 			add("CONTRACT_ROLE_MISMATCH", "error", step.ID, "role", step.Ref, "available contract role does not exactly match the recipe role")
 		}
-		if metadata.Locale != "" && metadata.Locale != step.Locale {
+		effectiveLocale := step.Locale
+		if effectiveLocale == "" {
+			if parsed, parseErr := ParseRef(step.Ref); parseErr == nil {
+				effectiveLocale = parsed.Locale
+			}
+		}
+		if metadata.Locale != "" && effectiveLocale != "" && metadata.Locale != effectiveLocale {
 			add("CONTRACT_LOCALE_MISMATCH", "error", step.ID, "locale", step.Ref, "available contract locale does not exactly match the recipe locale")
-		}
-		if metadata.Role != "" && step.Role == "" {
-			add("ROLE_MISSING", "error", step.ID, "role", step.Ref, "recipe step role is missing")
-		}
-		if metadata.Locale != "" && step.Locale == "" {
-			add("LOCALE_MISSING", "error", step.ID, "locale", step.Ref, "recipe step locale is missing")
 		}
 	}
 
@@ -251,19 +244,34 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 		for _, input := range inputs {
 			known[input.Name] = struct{}{}
 		}
+		bound := make(map[string]bool, len(step.Bindings))
 		for field, binding := range step.Bindings {
 			if _, exists := known[field]; !exists {
 				add("BINDING_FIELD_UNKNOWN", "error", step.ID, field, binding.Ref, "binding field is not declared by the available contract")
+				continue
+			}
+			bound[field] = true
+		}
+		for _, input := range inputs {
+			if input.Required && input.Default == nil && !bound[input.Name] {
+				add("REQUIRED_INPUT_UNBOUND", "warning", step.ID, input.Name, step.Ref, "required contract input is not bound by the recipe")
 			}
 		}
 	}
 
-	// Acceptance names are intentionally exploratory. A duplicate name never
-	// invalidates a recipe, but callers receive a stable ambiguity warning.
+	// Acceptance names are intentionally exploratory. Names that look like an
+	// approval or production gate are ambiguous even when used only once.
 	acceptance := append([]string(nil), request.AcceptanceNames...)
 	for _, step := range recipe.Steps {
 		if step.Output != "" {
 			acceptance = append(acceptance, step.Output)
+		}
+		if request.OutputChecks {
+			for field, binding := range step.Bindings {
+				if binding.Kind == "step_output" {
+					add("OUTPUT_PROJECTION_UNVERIFIED", "warning", step.ID, field, binding.Ref, "step output compatibility cannot be semantically verified because contracts do not expose output metadata")
+				}
+			}
 		}
 	}
 	counts := map[string]int{}
@@ -274,8 +282,9 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 		}
 	}
 	for name, count := range counts {
-		if count > 1 {
-			add("ACCEPTANCE_NAME_AMBIGUOUS", "warning", "", "", name, "acceptance name is used by more than one exploratory projection")
+		lower := strings.ToLower(name)
+		if count > 1 || lower == "accepted" || lower == "approved" || lower == "final" || lower == "production" || lower == "published" {
+			add("ACCEPTANCE_NAME_AMBIGUOUS", "warning", "", "", name, "acceptance-like name is ambiguous and is not an approval or production signal")
 		}
 	}
 
