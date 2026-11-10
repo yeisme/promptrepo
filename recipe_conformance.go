@@ -188,6 +188,16 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 				continue
 			}
 			graph[step.ID] = append(graph[step.ID], dependency)
+			used := false
+			for _, binding := range step.Bindings {
+				if binding.Kind == "step_output" && binding.Ref == dependency {
+					used = true
+					break
+				}
+			}
+			if !used {
+				add("DEPENDENCY_ORDER_ONLY", "warning", step.ID, "", dependency, "explicit dependency orders steps but does not bind an output")
+			}
 		}
 		for field, binding := range step.Bindings {
 			if binding.Kind != "step_output" {
@@ -253,8 +263,15 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 			bound[field] = true
 		}
 		for _, input := range inputs {
-			if input.Required && input.Default == nil && !bound[input.Name] {
-				add("REQUIRED_INPUT_UNBOUND", "warning", step.ID, input.Name, step.Ref, "required contract input is not bound by the recipe")
+			presetAvailable := false
+			for _, values := range recipe.Presets {
+				if value, exists := values[step.ID+"."+input.Name]; exists && value != nil {
+					presetAvailable = true
+					break
+				}
+			}
+			if input.Required && input.Default == nil && !bound[input.Name] && !presetAvailable {
+				add("REQUIRED_INPUT_UNBOUND", "warning", step.ID, input.Name, step.Ref, "required contract input needs runtime input; no binding, default, or preset is available")
 			}
 		}
 	}

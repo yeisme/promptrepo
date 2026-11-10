@@ -135,8 +135,15 @@ func TestRecipeConformanceRequiredInputWarningAndResolvedIdentity(t *testing.T) 
 	if hasFinding(result, "CONTRACT_LOCALE_MISMATCH") || hasFinding(result, "LOCALE_MISSING") {
 		t.Fatalf("ref locale should satisfy omitted step locale: %+v", result.Findings)
 	}
-	if !hasFinding(result, "REQUIRED_INPUT_UNBOUND") {
-		t.Fatalf("missing required input warning: %+v", result.Findings)
+	if !hasFinding(result, "REQUIRED_INPUT_UNBOUND") || !hasFinding(result, "DEPENDENCY_ORDER_ONLY") {
+		t.Fatalf("missing input or order-only warning: %+v", result.Findings)
+	}
+	recipe.Presets = map[string]map[string]any{"draft": {"render.script": "candidate"}}
+	withPreset := ValidateRecipeConformance(RecipeConformanceRequest{Recipe: recipe, AvailableContractInputs: map[string][]InputDefinition{
+		"render": {{Name: "script", Type: InputTypeString, Required: true}},
+	}})
+	if hasFinding(withPreset, "REQUIRED_INPUT_UNBOUND") {
+		t.Fatalf("available preset ignored: %+v", withPreset.Findings)
 	}
 }
 
