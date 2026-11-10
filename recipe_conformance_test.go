@@ -121,6 +121,22 @@ func TestRecipeConformanceOutputAndAcceptanceWarnings(t *testing.T) {
 	}
 }
 
+func TestRecipeConformanceAcceptsQualifiedFieldRefsAndRejectsInvalidPresets(t *testing.T) {
+	recipe := conformanceRecipe()
+	recipe.Steps[0].Bindings = map[string]InputBindingV1{"script": {Kind: "field", Ref: "draft.topic"}}
+	result := ValidateRecipeConformance(RecipeConformanceRequest{Recipe: recipe, AvailableContractInputs: map[string][]InputDefinition{
+		"render": {{Name: "script", Type: InputTypeString}},
+	}})
+	if hasFinding(result, "BINDING_REF_INVALID") {
+		t.Fatalf("qualified field ref rejected: %+v", result.Findings)
+	}
+	recipe.Presets = map[string]map[string]any{"bad name": {"": "value"}}
+	result = ValidateRecipeConformance(RecipeConformanceRequest{Recipe: recipe})
+	if !hasFinding(result, "PRESET_INVALID") || !hasFinding(result, "PRESET_FIELD_INVALID") || result.Conformant {
+		t.Fatalf("invalid preset accepted: %+v", result)
+	}
+}
+
 func TestRecipeConformanceRequiredInputWarningAndResolvedIdentity(t *testing.T) {
 	recipe := conformanceRecipe()
 	recipe.Steps[0].Locale = ""

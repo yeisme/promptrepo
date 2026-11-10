@@ -93,6 +93,16 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 	if len(recipe.Steps) == 0 || len(recipe.Steps) > 128 {
 		add("STEP_COUNT_INVALID", "error", "", "", "", "recipe step count is outside the supported range")
 	}
+	for name, values := range recipe.Presets {
+		if !packageID.MatchString(name) {
+			add("PRESET_INVALID", "error", "", "", name, "preset name is invalid")
+		}
+		for field := range values {
+			if field == "" || len(field) > 160 {
+				add("PRESET_FIELD_INVALID", "error", "", field, name, "preset field is empty or too long")
+			}
+		}
+	}
 
 	steps := make(map[string]RecipeStepV1, len(recipe.Steps))
 	for _, step := range recipe.Steps {
@@ -129,8 +139,8 @@ func ValidateRecipeConformance(request RecipeConformanceRequest) RecipeConforman
 			default:
 				add("BINDING_KIND_INVALID", "error", step.ID, field, binding.Ref, "binding kind is unsupported")
 			}
-			if binding.Kind == "field" && !inputNamePattern.MatchString(binding.Ref) {
-				add("BINDING_REF_INVALID", "error", step.ID, field, binding.Ref, "field binding ref is not an input name")
+			if binding.Kind == "field" && (strings.TrimSpace(binding.Ref) == "" || len(binding.Ref) > 160) {
+				add("BINDING_REF_INVALID", "error", step.ID, field, binding.Ref, "field binding ref is empty or too long")
 			}
 			if binding.Kind == "step_output" && binding.Ref == step.ID {
 				add("RECIPE_CYCLE", "error", step.ID, field, binding.Ref, "step output binding cannot reference its own step")
