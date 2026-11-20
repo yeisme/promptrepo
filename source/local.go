@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -137,11 +138,93 @@ func decodeCatalog(payload []byte) (promptrepo.Catalog, error) {
 		return promptrepo.Catalog{}, promptrepo.NewError(promptrepo.CodeInvalidRequest, "catalog exceeds size limit", false, nil)
 	}
 	var catalog promptrepo.Catalog
-	decoder := json.NewDecoder(strings.NewReader(string(payload)))
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&catalog); err != nil {
+	if err := decoder.Decode(&catalog); err == nil {
+		if err := promptrepo.ValidateCatalog(catalog); err != nil {
+			return promptrepo.Catalog{}, err
+		}
+		return finishCatalog(catalog)
+	} else if lenient, lenientErr := decodeCatalogAllowingSolutionExtensions(payload); lenientErr == nil {
+		if err := promptrepo.ValidateCatalog(lenient); err != nil {
+			return promptrepo.Catalog{}, err
+		}
+		return finishCatalog(lenient)
+	} else {
 		return promptrepo.Catalog{}, promptrepo.NewError(promptrepo.CodeInvalidRequest, "catalog.json is invalid", false, err)
 	}
+}
+
+// decodeCatalogAllowingSolutionExtensions decodes a catalog whose solutions
+// carry per-solution payloads this SDK does not model.
+//
+// A publisher may extend an individual solution (for example with a bilingual
+// texture recipe) without this SDK shipping a matching struct. Rejecting the
+// whole catalog for one such field takes every solution in the repository
+// offline for consumers, so unknown fields are tolerated inside solution
+// objects only. The top-level catalog keys, repository metadata and template
+// roles stay strict, because those are the modelled fields where a typo means
+// real breakage rather than an extension.
+func decodeCatalogAllowingSolutionExtensions(payload []byte) (promptrepo.Catalog, error) {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &document); err != nil {
+		return promptrepo.Catalog{}, err
+	}
+	for key := range document {
+		if _, ok := catalogTopLevelFields[key]; !ok {
+			return promptrepo.Catalog{}, fmt.Errorf("unknown catalog field %q", key)
+		}
+	}
+	solutions, err := dropUnknownSolutionFields(document["solutions"])
+	if err != nil {
+		return promptrepo.Catalog{}, err
+	}
+	document["solutions"] = solutions
+	normalized, err := json.Marshal(document)
+	if err != nil {
+		return promptrepo.Catalog{}, err
+	}
+	var catalog promptrepo.Catalog
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&catalog); err != nil {
+		return promptrepo.Catalog{}, err
+	}
+	return catalog, nil
+}
+
+var catalogTopLevelFields = map[string]struct{}{
+	"discovery": {}, "schema_version": {}, "repository": {}, "generated_at": {}, "digest": {}, "solutions": {},
+}
+
+// dropUnknownSolutionFields rewrites every solution object to contain only the
+// fields modelled by promptrepo.Solution, leaving all other solutions intact.
+func dropUnknownSolutionFields(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return raw, nil
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	for index, row := range rows {
+		for key := range row {
+			if _, ok := solutionModeledFields[key]; !ok {
+				delete(row, key)
+			}
+		}
+		rows[index] = row
+	}
+	return json.Marshal(rows)
+}
+
+var solutionModeledFields = map[string]struct{}{
+	"repository_id": {}, "package_id": {}, "id": {}, "version": {}, "digest": {},
+	"category": {}, "tags": {}, "capabilities": {}, "rights": {}, "maturity": {},
+	"locales": {}, "templates": {},
+}
+
+func finishCatalog(catalog promptrepo.Catalog) (promptrepo.Catalog, error) {
 	if err := promptrepo.ValidateCatalog(catalog); err != nil {
 		return promptrepo.Catalog{}, err
 	}

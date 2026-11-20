@@ -50,7 +50,7 @@ type stateFile struct {
 func New(options Options) (*Manager, error) {
 	configRoot := strings.TrimSpace(options.ConfigRoot)
 	if configRoot == "" {
-		base, err := os.UserConfigDir()
+		base, err := userConfigDir()
 		if err != nil {
 			return nil, err
 		}
@@ -58,7 +58,7 @@ func New(options Options) (*Manager, error) {
 	}
 	cacheRoot := strings.TrimSpace(options.CacheRoot)
 	if cacheRoot == "" {
-		base, err := os.UserCacheDir()
+		base, err := userCacheDir()
 		if err != nil {
 			return nil, err
 		}

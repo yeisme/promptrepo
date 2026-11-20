@@ -262,3 +262,85 @@ func runTestGit(t *testing.T, directory string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
 	}
 }
+
+func TestLocalAdapterToleratesSolutionExtensions(t *testing.T) {
+	root := t.TempDir()
+	catalog := promptrepo.Catalog{
+		SchemaVersion: promptrepo.CatalogSchemaVersion,
+		Repository:    promptrepo.RepositoryMetadata{ID: "fixture", DefaultLocale: "en", TaxonomyVersion: "v1"},
+		GeneratedAt:   time.Unix(1, 0).UTC(),
+		Solutions:     []promptrepo.Solution{{PackageID: "image", ID: "human-realtexture", Version: "1.0.0", Category: "image", Rights: "internal", Maturity: "exploratory", Locales: map[string]promptrepo.LocalizedText{"en": {Title: "Human realtexture", Summary: "Bilingual recipe extension"}}}},
+	}
+	digest, err := promptrepo.CanonicalCatalogDigest(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Digest = digest
+	payload, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A publisher may attach a per-solution payload this SDK does not model.
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(document["solutions"], &rows); err != nil {
+		t.Fatal(err)
+	}
+	rows[0]["realtexture_recipe"] = json.RawMessage(`{"negative_blacklist":[{"id":"face_identity_drift","zh-CN":"脸与身份漂移","en":"Face and identity drift"}]}`)
+	document["solutions"], err = json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extended, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "catalog.json"), extended, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := (LocalAdapter{}).Sync(context.Background(), promptrepo.RepositoryProfile{Source: (&url.URL{Scheme: "file", Path: root}).String()}, "")
+	if err != nil {
+		t.Fatalf("solution-level extension must not fail the whole catalog: %v", err)
+	}
+	if len(result.Catalog.Solutions) != 1 || result.Catalog.Digest != digest {
+		t.Fatalf("unexpected catalog: %+v", result.Catalog)
+	}
+}
+
+func TestLocalAdapterRejectsUnknownTopLevelField(t *testing.T) {
+	root := t.TempDir()
+	catalog := promptrepo.Catalog{
+		SchemaVersion: promptrepo.CatalogSchemaVersion,
+		Repository:    promptrepo.RepositoryMetadata{ID: "fixture", DefaultLocale: "en", TaxonomyVersion: "v1"},
+		GeneratedAt:   time.Unix(1, 0).UTC(),
+		Solutions:     []promptrepo.Solution{{PackageID: "audio", ID: "podcast", Version: "1.0.0", Category: "audio", Rights: "internal", Maturity: "first-support", Locales: map[string]promptrepo.LocalizedText{"en": {Title: "Podcast", Summary: "Narration"}}}},
+	}
+	digest, err := promptrepo.CanonicalCatalogDigest(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog.Digest = digest
+	payload, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &document); err != nil {
+		t.Fatal(err)
+	}
+	// Top-level typos are real breakage, not publisher extension: keep failing.
+	document["solutionss"] = json.RawMessage(`[]`)
+	broken, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "catalog.json"), broken, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (LocalAdapter{}).Sync(context.Background(), promptrepo.RepositoryProfile{Source: (&url.URL{Scheme: "file", Path: root}).String()}, ""); err == nil {
+		t.Fatal("unknown top-level field must be rejected")
+	}
+}
